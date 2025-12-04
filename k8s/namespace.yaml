@@ -1,0 +1,11 @@
+# ============================================
+# Namespace - GenoSentinel
+# Aísla todos los recursos del proyecto
+# ============================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: genosentinel
+  labels:
+    app: genosentinel
+    environment: development

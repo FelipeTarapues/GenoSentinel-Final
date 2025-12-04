@@ -1,0 +1,131 @@
+# ============================================
+# Docker Compose - GenoSentinel
+# Orquestación local de microservicios
+# ============================================
+
+services:
+  # -------- Base de Datos MySQL --------
+  mysql:
+    image: mysql:8.0
+    container_name: genosentinel-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: genosentinel
+      MYSQL_CHARACTER_SET_SERVER: utf8mb4
+      MYSQL_COLLATION_SERVER: utf8mb4_unicode_ci
+    ports:
+      - "3307:3306"  # Puerto 3307 externo para evitar conflicto con MySQL local
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - genosentinel-network
+
+  # -------- Microservicio Clínica (NestJS) --------
+  clinica:
+    build:
+      context: ./servicios/Clinica/Clinica/clinical-service
+      dockerfile: Dockerfile
+    container_name: genosentinel-clinica
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_HOST: mysql
+      DATABASE_PORT: 3306
+      DATABASE_USER: root
+      DATABASE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      DATABASE_NAME: genosentinel
+    ports:
+      - "3000:3000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/api/patients/obtener-todos', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - genosentinel-network
+
+  # -------- Microservicio Genómica (Django) --------
+  genomica:
+    build:
+      context: ./servicios/Genomica
+      dockerfile: Dockerfile
+    container_name: genosentinel-genomica
+    restart: unless-stopped
+    environment:
+      DEBUG: "False"
+      DATABASE_HOST: mysql
+      DATABASE_PORT: 3306
+      DATABASE_USER: root
+      DATABASE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      DATABASE_NAME: genosentinel
+      CLINICA_SERVICE_URL: http://clinica:3000
+      AUTH_SERVICE_URL: http://autenticador:8080
+      ALLOWED_HOSTS: localhost,127.0.0.1,genomica
+    ports:
+      - "8000:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      clinica:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/genomica/genes/')\" || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - genosentinel-network
+
+  # -------- Microservicio Autenticación (Spring Boot) --------
+  autenticador:
+    build:
+      context: ./servicios/Autentificador/Autentificador
+      dockerfile: Dockerfile
+    container_name: genosentinel-auth
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/genosentinel?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      JWT_SECRET: ${JWT_SECRET:-R2Vub1NlbnRpbmVsU3VwZXJTZWNyZXRLZXkyMDI0UHJvamVjdEZpbmFsQXV0aGVudGljYXRpb25TZXJ2aWNlU2VjdXJl}
+      # URLs internas de Docker para el Gateway
+      CLINICA_SERVICE_URL: http://clinica:3000
+      GENOMICA_SERVICE_URL: http://genomica:8000
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      clinica:
+        condition: service_healthy
+      genomica:
+        condition: service_healthy
+    # Spring Boot tarda en arrancar, desactivamos healthcheck inicial
+    # El servicio se considera healthy cuando está escuchando en 8080
+    networks:
+      - genosentinel-network
+
+# -------- Volúmenes persistentes --------
+volumes:
+  mysql_data:
+    driver: local
+
+# -------- Red interna --------
+networks:
+  genosentinel-network:
+    driver: bridge
+

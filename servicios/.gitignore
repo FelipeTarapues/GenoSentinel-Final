@@ -1,0 +1,26 @@
+# ============================================
+# GenoSentinel - .gitignore (raíz del proyecto)
+# ============================================
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Archivos de entorno (si los creas)
+.env
+*.env.local
+
+# Temporales
+tmp/
+temp/
